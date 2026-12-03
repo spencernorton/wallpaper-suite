@@ -2,6 +2,12 @@
 
 All notable changes to Wallpaper Suite are documented here.
 
+## 2.3.0 — 2026-12-03
+
+- Open the native Wallpaper panel when GNOME Settings provides one (its desktop entry and backend D-Bus service are both installed): the panel menu's Settings item opens it, and the extension preferences window only shows a short note with an "Open Appearance Settings" button while it opens the panel automatically. Without the native panel the preferences window is unchanged.
+- Remove the standalone Wallpaper Suite launcher (`wallpaper-suite` command, application-grid entry, icon, login migration and manual page). Preferences open from GNOME's Extensions app, or from Settings → Appearance where the native panel exists. `wallpaper-suitectl`, the Shell extension and the D-Bus control API are unchanged.
+- The Debian package removes the old `/etc/xdg/autostart/wallpaper-suite-migrate.desktop` conffile on upgrade.
+
 ## 2.2.1 — 2026-11-27
 
 - Defer `RotationPreparation` until 15 seconds before the next rotation deadline so an extra full-resolution composite texture is not pinned in compositor VRAM across the idle interval.

@@ -18,6 +18,7 @@ import {ThumbnailLoader} from './thumbnailCache.js';
 import {DisplayIdentityClient} from './displayIdentityClient.js';
 import {resolveAssignments, topologyKey} from './displayIdentity.js';
 import {LibraryIndexer} from './libraryIndex.js';
+import {launchNativeSettings, nativeSettingsPanel} from './settingsRoute.js';
 import {openLibraryPicker} from './libraryPicker.js';
 import {
     assignmentHealth,
@@ -78,6 +79,14 @@ export function parsePendingAction(text) {
 
 export default class WallpaperSuitePrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
+        // Systems that ship a native Wallpaper panel in Settings manage
+        // wallpapers there; this window only points to it. No library scan,
+        // D-Bus call or settings access happens on that path.
+        if (nativeSettingsPanel()) {
+            this._fillNativeRedirect(window);
+            return;
+        }
+
         window.set_default_size(860, 760);
         window.set_search_enabled(true);
 
@@ -164,6 +173,61 @@ export default class WallpaperSuitePrefs extends ExtensionPreferences {
 
         window.add(this._buildMonitorsPage(window, settings));
         window.add(this._buildGeneralPage(window, settings));
+    }
+
+    _fillNativeRedirect(window) {
+        window.set_default_size(520, 360);
+        window.set_search_enabled(false);
+
+        const page = new Adw.PreferencesPage({
+            title: 'Wallpaper',
+            icon_name: 'preferences-desktop-wallpaper-symbolic',
+        });
+        const group = new Adw.PreferencesGroup({
+            title: 'Wallpapers are managed in Settings',
+            description: 'Choose wallpapers, display modes and rotation in ' +
+                'Settings \u2192 Appearance.',
+        });
+        const error = new Gtk.Label({
+            label: 'Settings could not be opened. Open it from the ' +
+                'application menu and choose Appearance.',
+            wrap: true,
+            xalign: 0,
+            visible: false,
+            css_classes: ['error'],
+        });
+        const button = new Gtk.Button({
+            label: 'Open Appearance Settings',
+            halign: Gtk.Align.START,
+            css_classes: ['suggested-action', 'pill'],
+        });
+        const open = () => {
+            const context = window.get_display().get_app_launch_context();
+            if (launchNativeSettings(context)) {
+                window.close();
+                return;
+            }
+            error.visible = true;
+        };
+        button.connect('clicked', open);
+        const box = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 12,
+        });
+        box.append(button);
+        box.append(error);
+        group.add(box);
+        page.add(group);
+        window.add(page);
+
+        // Launch once, as soon as the window is on screen.
+        const mapId = window.connect('map', () => {
+            window.disconnect(mapId);
+            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                open();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
     }
 
     _toast(msg, priority = Adw.ToastPriority.NORMAL) {

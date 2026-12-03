@@ -19,6 +19,7 @@ if command -v gjs >/dev/null 2>&1; then
     gjs -m "$ROOT/tests/monitor-previews.gjs" "$ROOT"
     gjs -m "$ROOT/tests/scheduler-integration.gjs" "$ROOT"
     gjs -m "$ROOT/tests/cache-janitor.gjs" "$ROOT"
+    "$ROOT/tests/test-settings-route.sh"
     if command -v dbus-run-session >/dev/null 2>&1; then
         dbus-run-session -- gjs -m "$ROOT/tests/control-service.gjs" "$ROOT"
         gjs -m "$ROOT/tests/control-apply.gjs"
