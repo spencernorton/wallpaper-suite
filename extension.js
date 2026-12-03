@@ -18,6 +18,7 @@ import {Scheduler} from './scheduler.js';
 import {ControlService, CONTROL_API_VERSION} from './controlService.js';
 import {resolveAssignments, withIdentityAliases, withIdentityPins, topologyKey} from './displayIdentity.js';
 import {hasUnresolvedPins} from './runtimeCore.js';
+import {launchNativeSettings, nativeSettingsPanel} from './settingsRoute.js';
 
 // Long enough to outlast a multi-monitor DPMS wake, short enough that a real
 // hotplug still feels immediate.
@@ -81,7 +82,13 @@ class Indicator extends PanelMenu.Button {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         const prefs = new PopupMenu.PopupMenuItem('Settings…');
-        prefs.connect('activate', () => ext.openPreferences());
+        prefs.connect('activate', () => {
+            // Prefer the desktop's native Wallpaper panel when it is installed.
+            if (nativeSettingsPanel() &&
+                launchNativeSettings(global.create_app_launch_context(0, -1)))
+                return;
+            ext.openPreferences();
+        });
         this.menu.addMenuItem(prefs);
 
         // Refresh status text every time the menu opens.

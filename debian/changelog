@@ -1,3 +1,15 @@
+wallpaper-suite (2.3.0) resolute; urgency=medium
+
+  * Open the desktop's native Wallpaper settings panel from the panel menu and
+    from the extension preferences when one is installed; otherwise the
+    preferences window is unchanged.
+  * Remove the standalone Wallpaper Suite application launcher, its
+    autostart migration and manual page. wallpaper-suitectl and the Shell
+    extension are unchanged.
+  * Remove the obsolete autostart conffile on upgrade.
+
+ -- Norvi <apt@globalentry.systems>  Thu, 03 Dec 2026 12:00:00 +0000
+
 wallpaper-suite (2.2.1) resolute; urgency=medium
 
   * Defer next-rotation pre-warming until 15 seconds before deadline.

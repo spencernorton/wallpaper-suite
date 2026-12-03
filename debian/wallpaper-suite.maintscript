@@ -1,0 +1,1 @@
+rm_conffile /etc/xdg/autostart/wallpaper-suite-migrate.desktop 2.3.0~
