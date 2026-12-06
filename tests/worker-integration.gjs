@@ -38,11 +38,13 @@ const corrupt = GLib.build_filenamev([tempDir, 'corrupt.png']);
 GLib.file_set_contents(corrupt, 'this is not an image');
 
 const monitors = [
-    {connector: 'left', x: -20, y: -5, width: 20, height: 10},
-    {connector: 'right', x: 0, y: -5, width: 30, height: 10},
+    {connector: 'left', x: -20, y: -5, width: 20, height: 48},
+    {connector: 'right', x: 0, y: 3, width: 30, height: 10},
 ];
+const left = '0,0,20x48';
+const right = '20,8,30x10';
 const outPath = GLib.build_filenamev([tempDir, 'negative.jpg']);
-const successful = run({
+const job = {
     monitors,
     assignments: {left: red, right: blue},
     modes: {left: 'zoom', right: 'zoom'},
@@ -50,14 +52,47 @@ const successful = run({
     outPath,
     tempPath: `${outPath}.tmp.test`,
     generation: 1,
-});
+    signature: 'worker-test',
+    sidecarPath: `${outPath}.meta.json`,
+    sidecarTempPath: `${outPath}.meta.json.tmp`,
+};
+function readSidecar() {
+    const [, contents] = GLib.file_get_contents(job.sidecarPath);
+    return JSON.parse(new TextDecoder().decode(contents));
+}
+
+const successful = run(job);
 assert(successful.successful, `negative-coordinate render failed: ${successful.stderr}`);
-assert(successful.result?.ok === true, 'worker returns a structured success result');
-assert(successful.result.width === 50 && successful.result.height === 10,
+assert(successful.result?.ok && successful.result.sidecarWritten,
+    'worker returns a structured success result and writes a sidecar');
+assert(successful.result.width === 50 && successful.result.height === 48,
     'worker reports translated full virtual bounds');
 const rendered = GdkPixbuf.Pixbuf.new_from_file(outPath);
-assert(rendered.get_width() === 50 && rendered.get_height() === 10,
+assert(rendered.get_width() === 50 && rendered.get_height() === 48,
     'negative-origin canvas preserves both monitors');
+const distinct = readSidecar();
+assert(distinct.panelLuminanceP95[left] === 0.2126 && distinct.panelLuminanceP95[right] === 0.0722,
+    'each offset luminance strip samples its own monitor, including a height under 40 pixels');
+
+const sharedJob = {...job, assignments: {left: red, right: red}, modes: {left: 'fit', right: 'stretch'}};
+assert(run(sharedJob).successful, 'a shared source renders with different monitor modes');
+const shared = readSidecar();
+assert(shared.sha256 !== distinct.sha256 && shared.panelLuminanceP95[left] === 0.2126 &&
+    shared.panelLuminanceP95[right] === 0.2126, 'both monitor strips reflect the shared red source');
+
+image('red.png', 0x00ff00ff);
+assert(run(sharedJob).successful, 'a later job decodes the replacement at the same path');
+const replaced = readSidecar();
+assert(replaced.sha256 !== shared.sha256 && replaced.panelLuminanceP95[left] === 0.7152 &&
+    replaced.panelLuminanceP95[right] === 0.7152, 'neither monitor uses the earlier decode');
+
+const failed = run({...sharedJob, assignments: {left: red, right: corrupt}});
+assert(!failed.successful && failed.result?.code === 'source-decode-failed',
+    'an unreadable final image prevents a complete render');
+const [, priorJpeg] = GLib.file_get_contents(outPath);
+assert(GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA256, GLib.Bytes.new(priorJpeg)) ===
+    replaced.sha256 && readSidecar().sha256 === replaced.sha256,
+    'a failed render preserves the previous JPEG and its sidecar');
 
 const sentinelPath = GLib.build_filenamev([tempDir, 'sentinel.jpg']);
 GLib.file_set_contents(sentinelPath, 'last-known-good');
@@ -77,20 +112,5 @@ assert(new TextDecoder().decode(sentinelAfterMissing) === 'last-known-good',
     'missing assignment leaves the last-known-good output untouched');
 assert(!GLib.file_test(`${sentinelPath}.tmp.missing`, GLib.FileTest.EXISTS),
     'failed render removes only its own temporary file');
-
-const corruptResult = run({
-    monitors,
-    assignments: {left: red, right: corrupt},
-    modes: {},
-    quality: 92,
-    outPath: sentinelPath,
-    tempPath: `${sentinelPath}.tmp.corrupt`,
-    generation: 3,
-});
-assert(!corruptResult.successful && corruptResult.result?.code === 'source-decode-failed',
-    'a corrupt source fails preflight before drawing');
-const [, sentinelAfterCorrupt] = GLib.file_get_contents(sentinelPath);
-assert(new TextDecoder().decode(sentinelAfterCorrupt) === 'last-known-good',
-    'corrupt source leaves the last-known-good output untouched');
 
 print('worker-integration: all tests passed');
