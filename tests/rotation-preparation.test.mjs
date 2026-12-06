@@ -65,8 +65,24 @@ console.log('bounded preparation, foreground priority and stale-output ownership
     })});
     h.preparation.schedule(); h.fire(); h.complete();
     assert.equal(ready, undefined, 'do not upload a texture during active input');
-    idle = true; h.fire(); assert.equal(typeof ready, 'function');
-    assert.equal(h.preparation.take(), null, 'a decoded file is not ready until native texture loading completes');
-    ready({ok: true}); assert.equal(h.preparation.take(), null, 'late native completion cannot revive a retired slot');
-    assert.equal(disposed, 1); assert.equal(h.timers.size, 0);
+    const prepared = h.preparation.take();
+    assert.equal(prepared.path, 'prepared', 'reuse rendered file while input defers texture upload');
+    assert.equal(h.timers.size, 0, 'foreground cancels the idle retry');
+    assert.equal(h.released.length, 0);
+    h.preparation.release(prepared);
+    assert.equal(disposed, 0, 'no speculative texture was created');
+}
+
+{
+    let ready; let disposed = 0;
+    const h = harness({createImagePreparer: () => ({
+        prepare(_path, callback) { ready = callback; }, dispose() { disposed++; },
+    })});
+    h.preparation.schedule(); h.fire(); h.complete();
+    const prepared = h.preparation.take();
+    assert.equal(prepared.path, 'prepared');
+    ready({ok: false});
+    assert.equal(h.released.length, 0, 'late warm-up cannot delete the foreground image');
+    h.preparation.release(prepared);
+    assert.equal(disposed, 1); assert.equal(h.released.length, 1);
 }

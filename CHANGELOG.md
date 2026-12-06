@@ -2,11 +2,37 @@
 
 All notable changes to Wallpaper Suite are documented here.
 
+## 2.4.0 — 2026-12-05
+
+- Build the native Settings service and the GNOME Shell extension together. Both use the current library, worker, and cache-cleanup code.
+- Reuse a finished rotation image when input delays texture warm-up. The normal foreground handoff still checks and loads the image before publication.
+
 ## 2.3.0 — 2026-12-03
 
 - Open the native Wallpaper panel when GNOME Settings provides one (its desktop entry and backend D-Bus service are both installed): the panel menu's Settings item opens it, and the extension preferences window only shows a short note with an "Open Appearance Settings" button while it opens the panel automatically. Without the native panel the preferences window is unchanged.
 - Remove the standalone Wallpaper Suite launcher (`wallpaper-suite` command, application-grid entry, icon, login migration and manual page). Preferences open from GNOME's Extensions app, or from Settings → Appearance where the native panel exists. `wallpaper-suitectl`, the Shell extension and the D-Bus control API are unchanged.
 - The Debian package removes the old `/etc/xdg/autostart/wallpaper-suite-migrate.desktop` conffile on upgrade.
+
+## 2.3.0-rc4 — 2026-11-12
+
+- Add `GetThumbnails`, a read-only batch that returns cached library thumbnails without an operation receipt, so browsing never blocks other Settings actions.
+- Check cached thumbnails from the PNG header instead of a full decode, which started a sandboxed loader per cache hit.
+
+## 2.3.0-rc3 — 2026-11-12
+
+- Warm larger 432×270 library thumbnails, matching the native Settings photo grid.
+
+## 2.3.0-rc2 — 2026-11-12
+
+- Read PNG and JPEG dimensions from file headers and keep a persistent dimension index. A 49-image library refresh drops from about 10 seconds to tens of milliseconds where each decoder probe starts a sandboxed loader.
+- Add an idle-priority `wallpaper-suite-warm.timer` that prepares library thumbnails and per-display previews after login and nightly, so Settings opens from cache.
+- Add `GetDisplayPreviews` so Settings can show every display's current wallpaper at once.
+
+## 2.3.0-rc1 — 2026-11-11
+
+- Add a typed, on-demand service for native display, library, rotation and health settings, with worker previews and durable operation recovery.
+- Provide a separate Debian manager package that can coexist with the installed 2.2 extension. Installing it does not replace or restart the extension.
+- Add optional runtime identity and request lookup methods while retaining the existing control API.
 
 ## 2.2.1 — 2026-11-27
 
