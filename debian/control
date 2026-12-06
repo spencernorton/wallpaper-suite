@@ -1,10 +1,12 @@
 Source: wallpaper-suite
 Section: gnome
 Priority: optional
-Maintainer: Norvi <apt@globalentry.systems>
+Maintainer: NorviTech <apt@globalentry.systems>
 Build-Depends: debhelper-compat (= 13), python3, git
 Standards-Version: 4.7.0
 Homepage: https://github.com/spencernorton/wallpaper-suite
+Vcs-Browser: https://github.com/spencernorton/wallpaper-suite
+Vcs-Git: https://github.com/spencernorton/wallpaper-suite.git
 Rules-Requires-Root: no
 
 # gnome-shell already pulls in the gir1.2-adw-1 / gir1.2-gtk-4.0 /

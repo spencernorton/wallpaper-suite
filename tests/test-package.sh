@@ -38,6 +38,7 @@ assert "controlService.js" in names
 assert "displayIdentity.js" in names
 assert "displayIdentityClient.js" in names
 assert "runtimeCore.js" in names
+assert "settingsRoute.js" in names
 assert "library-index-worker.js" in names
 assert "libraryIndex.js" in names
 assert "thumbnail-worker.js" in names
@@ -46,6 +47,7 @@ assert "manager/service.js" in names
 assert "manager/health-worker.js" in names
 assert "manager/interfaces/tech.norvi.WallpaperManager1.xml" in names
 assert "AGENTS.md" not in names
+assert not any("launcher" in name or name.endswith(".desktop") for name in names)
 assert not any(name.startswith(("tests/", ".git/", "docs/")) for name in names)
 assert names == sorted(names), "normalized package entries are sorted"
 PY
@@ -82,9 +84,16 @@ test -f "$INSTALL_DIR/controlService.js"
 test -f "$INSTALL_DIR/displayIdentity.js"
 test -f "$INSTALL_DIR/displayIdentityClient.js"
 test -f "$INSTALL_DIR/runtimeCore.js"
+test -f "$INSTALL_DIR/settingsRoute.js"
 test -f "$INSTALL_DIR/library-index-worker.js"
 test -f "$INSTALL_DIR/libraryIndex.js"
 test -f "$INSTALL_DIR/thumbnail-worker.js"
 test -f "$INSTALL_DIR/schemas/gschemas.compiled"
+
+for removed in wallpaper-suite wallpaper-suite.desktop wallpaper-suite-migrate.desktop \
+    wallpaper-suite.svg launcher; do
+    test ! -e "$ROOT/install-extras/$removed"
+done
+test -f "$ROOT/install-extras/wallpaper-suitectl"
 
 echo "deterministic package tests passed"

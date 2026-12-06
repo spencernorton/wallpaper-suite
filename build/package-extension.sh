@@ -69,6 +69,7 @@ SOURCES=(
     prefs.js
     rotationPreparation.js
     runtimeCore.js
+    settingsRoute.js
     scheduler.js
     statusModel.js
     thumbnail-worker.js

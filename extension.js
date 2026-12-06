@@ -18,6 +18,7 @@ import {Scheduler} from './scheduler.js';
 import {ControlService, CONTROL_API_VERSION} from './controlService.js';
 import {resolveAssignments, withIdentityAliases, withIdentityPins, topologyKey} from './displayIdentity.js';
 import {hasUnresolvedPins} from './runtimeCore.js';
+import {launchNativeSettings, nativeSettingsPanel} from './settingsRoute.js';
 
 // Long enough to outlast a multi-monitor DPMS wake, short enough that a real
 // hotplug still feels immediate.
@@ -81,7 +82,13 @@ class Indicator extends PanelMenu.Button {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         const prefs = new PopupMenu.PopupMenuItem('Settings…');
-        prefs.connect('activate', () => ext.openPreferences());
+        prefs.connect('activate', () => {
+            // Prefer the desktop's native Wallpaper panel when it is installed.
+            if (nativeSettingsPanel() &&
+                launchNativeSettings(global.create_app_launch_context(0, -1)))
+                return;
+            ext.openPreferences();
+        });
         this.menu.addMenuItem(prefs);
 
         // Refresh status text every time the menu opens.
@@ -202,6 +209,7 @@ export default class WallpaperSuiteExtension extends Extension {
             protectedPaths: () => this._activeWallpaperPaths(),
             createImagePreparer: () => new BackgroundHandoff(),
             mayWarm: () => global.backend.get_core_idle_monitor().get_idletime() >= 1000,
+            getNextDeadline: () => this._scheduler?.nextDeadline || 0,
         });
         this._controlService = new ControlService({
             onNext: (options, onDone) => this.shuffleNow({
@@ -1276,6 +1284,11 @@ export default class WallpaperSuiteExtension extends Extension {
             sessionId: GLib.getenv('XDG_SESSION_ID') || '',
             runtimeInstance: this._runtimeInstance || (this._runtimeInstance = GLib.uuid_string_random()),
         };
+
+        const statusSig = JSON.stringify({...this._runtimeStatus, updatedAt: 0});
+        if (statusSig === this._lastStatusSig)
+            return;
+        this._lastStatusSig = statusSig;
 
         const directory = GLib.path_get_dirname(this._statusPath);
         const tempPath = `${this._statusPath}.tmp.${GLib.uuid_string_random()}`;
