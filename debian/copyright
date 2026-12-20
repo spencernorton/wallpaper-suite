@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: wallpaper-suite
-Upstream-Contact: https://github.com/spencercnorton/wallpaper-suite
-Source: https://github.com/spencercnorton/wallpaper-suite
+Upstream-Contact: https://github.com/spencernorton/wallpaper-suite
+Source: https://github.com/spencernorton/wallpaper-suite
 
 Files: *
 Copyright: 2026 Spencer Norton

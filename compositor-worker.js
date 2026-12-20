@@ -57,14 +57,35 @@ function srgbToLinear(value) {
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
 
+function sourceStamp(path) {
+    try {
+        const info = Gio.File.new_for_path(path).query_info(
+            'standard::type,standard::size,id::file,time::modified,time::modified-usec,' +
+            'time::changed,time::changed-usec',
+            Gio.FileQueryInfoFlags.NONE,
+            null
+        );
+        if (info.get_file_type() !== Gio.FileType.REGULAR)
+            return null;
+        return [
+            info.get_attribute_string('id::file'),
+            info.get_size(),
+            info.get_attribute_uint64('time::modified'),
+            info.get_attribute_uint32('time::modified-usec'),
+            info.get_attribute_uint64('time::changed'),
+            info.get_attribute_uint32('time::changed-usec'),
+        ].join(':');
+    } catch (_) {
+        return null;
+    }
+}
+
 function computePanelLuminanceMap(pixbuf, monitors, bounds) {
     if (!pixbuf || !Array.isArray(monitors) || !bounds)
         return null;
     const w = pixbuf.get_width();
     const h = pixbuf.get_height();
     const channels = pixbuf.get_n_channels();
-    const rowstride = pixbuf.get_rowstride();
-    const pixels = pixbuf.get_pixels();
     const stripHeight = 40;
     const xStep = Math.max(1, Math.round(w / 1920));
     const yStep = Math.max(1, Math.round(h / 1080));
@@ -76,11 +97,15 @@ function computePanelLuminanceMap(pixbuf, monitors, bounds) {
         const x1 = Math.max(x0 + 1, Math.min(w, Math.ceil(t.drawX + monitor.width)));
         const y0 = Math.max(0, Math.min(h - 1, Math.floor(t.drawY)));
         const y1 = Math.max(y0 + 1, Math.min(h, Math.ceil(t.drawY + Math.min(stripHeight, monitor.height))));
+        // GJS copies the bytes returned by get_pixels(). Read only this strip.
+        const strip = pixbuf.new_subpixbuf(x0, y0, x1 - x0, y1 - y0);
+        const pixels = strip.get_pixels();
+        const rowstride = strip.get_rowstride();
         const lums = [];
         for (let y = y0; y < y1; y += yStep) {
-            const rowOff = y * rowstride;
+            const rowOff = (y - y0) * rowstride;
             for (let x = x0; x < x1; x += xStep) {
-                const off = rowOff + x * channels;
+                const off = rowOff + (x - x0) * channels;
                 lums.push(
                     0.2126 * srgbToLinear(pixels[off]) +
                     0.7152 * srgbToLinear(pixels[off + 1]) +
@@ -201,37 +226,39 @@ if (job.cachePath) {
     }
 }
 
-// Decode every assignment before allocating or drawing the destination. A
+// Decode each assigned path once before allocating or drawing the destination. A
 // single missing/corrupt source fails the whole render and leaves outPath — the
 // last known-good composite — untouched.
+const sources = new Map();
 const decoded = [];
 for (const monitor of monitors) {
     const path = assignments?.[monitor.connector];
     if (!path)
         finish(false, 'missing-assignment', `No wallpaper is assigned to ${monitor.connector}`, {}, 3);
-    if (!GLib.file_test(path, GLib.FileTest.IS_REGULAR))
-        finish(false, 'source-unavailable', `Wallpaper for ${monitor.connector} is unavailable`, {}, 3);
+    let entry = sources.get(path);
+    if (!entry) {
+        const stamp = sourceStamp(path);
+        if (stamp === null)
+            finish(false, 'source-unavailable', `Wallpaper for ${monitor.connector} is unavailable`, {}, 3);
 
-    try {
-        const source = GdkPixbuf.Pixbuf.new_from_file(path);
-        if (source.get_width() <= 0 || source.get_height() <= 0)
-            throw new Error('decoded image has non-positive dimensions');
-        decoded.push({
-            monitor,
-            source,
-            mode: VALID_MODES.has(modes?.[monitor.connector])
-                ? modes[monitor.connector]
-                : 'zoom',
-        });
-    } catch (error) {
-        finish(
-            false,
-            'source-decode-failed',
-            `Wallpaper for ${monitor.connector} cannot be decoded: ${error}`,
-            {},
-            3
-        );
+        try {
+            const source = GdkPixbuf.Pixbuf.new_from_file(path);
+            if (source.get_width() <= 0 || source.get_height() <= 0)
+                throw new Error('decoded image has non-positive dimensions');
+            entry = {source, stamp, connector: monitor.connector};
+            sources.set(path, entry);
+        } catch (error) {
+            finish(false, 'source-decode-failed',
+                `Wallpaper for ${monitor.connector} cannot be decoded: ${error}`, {}, 3);
+        }
     }
+    decoded.push({
+        monitor,
+        source: entry.source,
+        mode: VALID_MODES.has(modes?.[monitor.connector])
+            ? modes[monitor.connector]
+            : 'zoom',
+    });
 }
 
 let destination;
@@ -260,11 +287,20 @@ try {
     finish(false, 'draw-failed', `Failed to draw complete composite: ${error}`);
 }
 
+let panelLuminanceP95;
 try {
     try { GLib.unlink(tempPath); } catch (_) {}
     destination.savev(tempPath, 'jpeg', ['quality'], [String(quality ?? 92)]);
+    panelLuminanceP95 = computePanelLuminanceMap(destination, monitors, bounds);
 } catch (error) {
-    finish(false, 'encode-failed', `Failed to encode JPEG: ${error}`);
+    finish(false, 'encode-failed', `Failed to prepare composite JPEG: ${error}`);
+}
+
+// A shared decode must not publish a stale image if its file changed while
+// the render was in flight. Check before replacing the previous composite.
+for (const [path, {stamp, connector}] of sources) {
+    if (sourceStamp(path) !== stamp)
+        finish(false, 'source-changed', `Wallpaper for ${connector} changed during rendering`, {}, 3);
 }
 
 try {
@@ -278,7 +314,6 @@ try {
     finish(false, 'finalize-failed', `Failed to atomically finalize composite: ${error}`);
 }
 
-const panelLuminanceP95 = computePanelLuminanceMap(destination, monitors, bounds);
 const sidecarWritten = writeSidecar(
     outPath,
     job.sidecarPath,
