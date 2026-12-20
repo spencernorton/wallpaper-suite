@@ -58,7 +58,10 @@ export class WallpaperManager {
         this.build = readBuildInfo(moduleRoot);
         this.objects = new Map(); this.resources = new Map(); this.operations = new Map();
         this.runtimeOwner = ''; this.monitors = []; this.topology = ''; this.active = false;
-        this.closed = false; this.refreshing = false; this.epoch = 0;
+        this.closed = false; this.epoch = 0;
+        this.refreshPromise = null; this.refreshQueued = false; this.forceQueued = false;
+        this.runtimePresent = false; this.displayPresent = Boolean(this.topologyProvider);
+        this.refreshSource = 0; this.expirySource = 0; this.retryMs = 1500;
         this.onStopped = options.onStopped || null;
         this.fault = ''; this.runtimeStatus = [0, false, false, false, ''];
         this.indexer = new LibraryIndexer(moduleRoot);
@@ -125,19 +128,49 @@ export class WallpaperManager {
         });
         this._exportConfiguration();
         this.runtimeWatch = Gio.bus_watch_name_on_connection(this.connection, RUNTIME, Gio.BusNameWatcherFlags.NONE,
-            () => this.refreshRuntime(true), () => this._runtimeUnavailable());
+            () => { this.runtimePresent = true; this.refreshRuntime(true); },
+            () => { this.runtimePresent = false; this._runtimeUnavailable(); });
         if (!this.topologyProvider) this.displayWatch = Gio.bus_watch_name_on_connection(this.connection, MUTTER, Gio.BusNameWatcherFlags.NONE,
-            () => this.refreshRuntime(true), () => this._runtimeUnavailable());
-        this.settingsSignal = this.settings.connect('changed', () => {
+            () => { this.displayPresent = true; this.refreshRuntime(true); },
+            () => { this.displayPresent = false; this._runtimeUnavailable(); });
+        this.settingsSignal = this.settings.connect('changed', (_settings, key) => {
             if (this.closed || this.fault) return;
             this._bump(); this._exportConfiguration(); this._exportDisplays();
             this._signal(BUS, 'ConfigurationChanged', '(t)', [this.revision]);
+            if (key === 'display-bindings') this.refreshRuntime();
         });
-        this.pollSource = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
-            for (const [path, value] of this.resources) if (value.expires < Date.now()) this._release(path);
-            this.refreshRuntime(); return this.closed ? GLib.SOURCE_REMOVE : GLib.SOURCE_CONTINUE;
+    }
+
+    // Owners and monitor signals drive refresh. Reconcile infrequently in case
+    // readiness changes without a name change or a display signal is missed.
+    _scheduleRefresh() {
+        if (this.closed || this.fault || !this.runtimePresent || !this.displayPresent) return;
+        const delay = this.active ? 60000 : this.retryMs;
+        this.retryMs = this.active ? 1500 : Math.min(15000, this.retryMs * 2);
+        this.refreshSource = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+            this.refreshSource = 0;
+            this.refreshRuntime();
+            return GLib.SOURCE_REMOVE;
         });
-        this.refreshRuntime();
+    }
+
+    _cancelRefresh() {
+        if (this.refreshSource) GLib.source_remove(this.refreshSource);
+        this.refreshSource = 0;
+    }
+
+    // Expiring views and file descriptors must not depend on a running Shell.
+    _scheduleExpiry() {
+        if (this.closed || this.expirySource || !this.resources.size) return;
+        const first = Math.min(...Array.from(this.resources.values(), r => r.expires));
+        this.expirySource = GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.max(1, first - Date.now()), () => {
+            this.expirySource = 0;
+            const now = Date.now();
+            for (const [path, resource] of this.resources)
+                if (resource.expires <= now) this._release(path);
+            this._scheduleExpiry();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     get revision() { return this.ledger?.data.revision || 0; }
@@ -305,6 +338,9 @@ export class WallpaperManager {
     _runtimeUnavailable() {
         if (this.closed) return;
         const changed = this.active || Boolean(this.runtimeOwner) || this.monitors.length > 0;
+        this._cancelRefresh();
+        this.retryMs = 1500;
+        this.runtimeSession = ['', ''];
         this.epoch++; this.active = false; this.runtimeOwner = ''; this.topology = ''; this.monitors = [];
         this.runtimeStatus = [0, false, false, false, ''];
         if (this.displaySubscription) this.connection.signal_unsubscribe(this.displaySubscription);
@@ -398,15 +434,48 @@ export class WallpaperManager {
             (bus, result) => { try { resolve(bus.call_finish(result).deepUnpack()); } catch (error) { reject(error); } }));
     }
     async _owner(name) { return (await this._call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'GetNameOwner', new GLib.Variant('(s)', [name]), '(s)'))[0]; }
-    async refreshRuntime(force = false) {
-        if (this.closed || this.refreshing || this.fault) return;
-        this.refreshing = true; const epoch = ++this.epoch;
+    refreshRuntime(force = false) {
+        if (this.closed || this.fault || !this.runtimePresent || !this.displayPresent) return Promise.resolve();
+        this._cancelRefresh();
+        if (this.refreshPromise) {
+            this.refreshQueued = true;
+            this.forceQueued ||= force;
+            return this.refreshPromise;
+        }
+        this.refreshPromise = this._drainRefresh(force);
+        return this.refreshPromise;
+    }
+
+    async _drainRefresh(force) {
+        try {
+            do {
+                this.refreshQueued = false;
+                this.forceQueued = false;
+                await this._refreshOnce(force);
+                force = this.forceQueued;
+            } while (this.refreshQueued && !this.closed && !this.fault && this.runtimePresent && this.displayPresent);
+        } finally {
+            this.refreshPromise = null;
+            this._scheduleRefresh();
+        }
+    }
+
+    async _refreshOnce(force) {
+        const epoch = ++this.epoch;
         const previous = this.runtimeFingerprint || '';
         try {
             const owner = await this._owner(RUNTIME);
             const status = await this._call(owner, RUNTIME_PATH, RUNTIME, 'GetStatus', null, '(ubbbs)');
             const displayOwner = this.topologyProvider ? owner : await this._owner(MUTTER);
             if (displayOwner !== owner || status[0] < 2 || !status[1]) throw new Error('Runtime and display session are not the same active owner');
+            if (this.closed || epoch !== this.epoch) return;
+            // Subscribe before the first read so hotplug during the call queues a second read.
+            if (!this.topologyProvider && this.displaySignalOwner !== owner) {
+                if (this.displaySubscription) this.connection.signal_unsubscribe(this.displaySubscription);
+                this.displaySignalOwner = owner;
+                this.displaySubscription = this.connection.signal_subscribe(owner, MUTTER, 'MonitorsChanged', MUTTER_PATH, null,
+                    Gio.DBusSignalFlags.NONE, () => this.refreshRuntime(true));
+            }
             let topology;
             if (this.topologyProvider) topology = await this.topologyProvider();
             else {
@@ -421,17 +490,15 @@ export class WallpaperManager {
             this.topology = topologyKey(this.monitors); this.runtimeOwner = owner; this.runtimeStatus = status; this.active = true;
             for (const op of this.operations.values()) if (op.recoveryPending && !op.recovering)
                 this._recoverOperation(op).catch(error => this._complete(op, 'interrupted', 'outcome-unknown', error.message));
-            if (!this.topologyProvider && this.displaySignalOwner !== owner) {
-                if (this.displaySubscription) this.connection.signal_unsubscribe(this.displaySubscription);
-                this.displaySignalOwner = owner;
-                this.displaySubscription = this.connection.signal_subscribe(owner, MUTTER, 'MonitorsChanged', MUTTER_PATH, null,
-                    Gio.DBusSignalFlags.NONE, () => this.refreshRuntime(true));
-            }
-            try { this.runtimeSession = await this._call(owner, RUNTIME_PATH, RUNTIME, 'GetSessionInfo', null, '(ss)'); }
-            catch (_) { this.runtimeSession = ['', '']; }
-        } catch (_) { this.runtimeOwner = ''; this.monitors = []; this.topology = ''; this.active = false; }
-        finally {
-            this.refreshing = false;
+            const session = await this._call(owner, RUNTIME_PATH, RUNTIME, 'GetSessionInfo', null, '(ss)').catch(() => ['', '']);
+            if (!this.closed && epoch === this.epoch) this.runtimeSession = session;
+        } catch (_) {
+            if (this.closed || epoch !== this.epoch) return;
+            this.runtimeOwner = ''; this.monitors = []; this.topology = ''; this.active = false;
+            this.runtimeSession = ['', ''];
+            this.runtimeStatus = [0, false, false, false, ''];
+        }
+        if (!this.closed && epoch === this.epoch) {
             this.runtimeFingerprint = JSON.stringify([this.runtimeOwner, this.monitors.map(({path, ...m}) => m), this.runtimeStatus]);
             if (!this.closed && (force || previous !== this.runtimeFingerprint)) {
                 this._bump(); this._exportConfiguration(); this._exportDisplays(); this._signal(BUS, 'DisplaysChanged', '(s)', [this.topology]);
@@ -568,6 +635,7 @@ export class WallpaperManager {
     _lease(path) {
         const expires = Date.now() + 300000;
         this.resources.get(path).expires = expires;
+        this._scheduleExpiry();
         while (this.resources.size > 128) this._release(this.resources.keys().next().value);
         this._export(path, RESOURCE, {ExpiresAtMs: expires}, {Release: (_args, invocation) => {
             // Finish the invocation before unexporting its own skeleton and
@@ -581,6 +649,10 @@ export class WallpaperManager {
         const resource = this.resources.get(path);
         if (resource?.file) try { Gio.File.new_for_path(resource.file).delete(null); } catch (_) {}
         this.resources.delete(path);
+        if (!this.resources.size && this.expirySource) {
+            GLib.source_remove(this.expirySource);
+            this.expirySource = 0;
+        }
     }
     async _asset(path, width, height) {
         const source = Gio.File.new_for_path(path);
@@ -785,7 +857,9 @@ export class WallpaperManager {
 
     stop() {
         if (this.closed) return; this.closed = true; this.epoch++;
-        if (this.pollSource) GLib.source_remove(this.pollSource);
+        this._cancelRefresh();
+        if (this.expirySource) GLib.source_remove(this.expirySource);
+        this.expirySource = 0;
         if (this.recoveryDeadline) GLib.source_remove(this.recoveryDeadline);
         if (this.settingsSignal) this.settings.disconnect(this.settingsSignal);
         if (this.runtimeWatch) Gio.bus_unwatch_name(this.runtimeWatch);

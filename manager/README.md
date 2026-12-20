@@ -12,6 +12,11 @@ DisplayConfig must belong to the same bus owner before display actions are
 available. Settings clients never import rendering code or write application
 state directly.
 
+Display state follows bus ownership, monitor changes and binding updates. A
+healthy manager reconciles once per minute in case a signal is missed. If the
+owners are present but the runtime is unavailable, retries back off from 1.5
+to 15 seconds. Resource leases expire independently of display refreshes.
+
 Implemented workflows include display/configuration snapshots, paged library
 search, random choice and image location, previews and thumbnail batches via
 read-only PNG file descriptors, Apply/Next delegation, rotation and rendering

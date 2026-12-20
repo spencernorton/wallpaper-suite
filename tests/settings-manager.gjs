@@ -17,9 +17,9 @@ const assert = (value, message) => { if (!value) throw new Error(message); };
 const pause = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { resolve(); return GLib.SOURCE_REMOVE; }));
 const call = (path, iface, method, signature = null, args = [], fd = false) => new Promise((resolve, reject) => {
     const parameters = signature ? new GLib.Variant(signature, args) : null;
-    if (fd) bus.call_with_unix_fd_list(BUS, path, iface, method, parameters, null, 0, 3000, null, null,
+    if (fd) bus.call_with_unix_fd_list(BUS, path, iface, method, parameters, null, Gio.DBusCallFlags.NO_AUTO_START, 3000, null, null,
         (connection, result) => { try { resolve(connection.call_with_unix_fd_list_finish(result)); } catch (error) { reject(error); } });
-    else bus.call(BUS, path, iface, method, parameters, null, 0, 3000, null,
+    else bus.call(BUS, path, iface, method, parameters, null, Gio.DBusCallFlags.NO_AUTO_START, 3000, null,
         (connection, result) => { try { resolve(connection.call_finish(result).deepUnpack()); } catch (error) { reject(new Error(`${iface}.${method} (${path}): ${error.message || error}`)); } });
 });
 const properties = async (path, iface) => {
@@ -74,7 +74,9 @@ settings.set_value('monitor-assignments', new GLib.Variant('a{ss}', Object.fromE
 settings.set_value('monitor-modes', new GLib.Variant('a{ss}', Object.fromEntries(topology.map(m => [m.connector, 'zoom']))));
 let dispatches = 0;
 let publicationDelay = 70;
-const runtime = new ControlService({getStatus: () => ({active: true, runtimeInstance: 'TEST-RUNTIME-1', sessionId: 'TEST-SESSION'}), onApply(options, done) {
+let runtimeReady = false;
+let topologyReads = 0;
+const runtime = new ControlService({getStatus: () => ({active: runtimeReady, runtimeInstance: 'TEST-RUNTIME-1', sessionId: 'TEST-SESSION'}), onApply(options, done) {
     dispatches++;
     GLib.timeout_add(GLib.PRIORITY_DEFAULT, publicationDelay, () => {
         const values = settings.get_value('monitor-assignments').deepUnpack();
@@ -90,11 +92,24 @@ const runtime = new ControlService({getStatus: () => ({active: true, runtimeInst
     }); return true;
 }, onNext(_options, done) { done({ok: true, changed: false, published: false, code: 'no-alternative'}); return true; }});
 let manager;
-const newManager = () => new WallpaperManager({settings, topologyProvider: async () => topology,
+const newManager = () => new WallpaperManager({settings, topologyProvider: async () => { topologyReads++; return topology; },
     statePath: `${scratch}/state/manager.json`, cacheDir: `${scratch}/cache`, runtimeCacheDir: `${scratch}/runtime-cache`});
 async function run() {
     runtime.start(); manager = newManager(); manager.start();
+    await wait(() => manager.refreshSource && !manager.active, 'retry when the runtime owns its name before becoming ready');
+    runtimeReady = true;
     await wait(async () => { try { return (await call(ROOT, BUS, 'GetSnapshot'))[2]; } catch (_) { return false; } }, 'manager ready');
+    await manager.refreshRuntime();
+    const reads = topologyReads;
+    await pause(1800);
+    assert(reads === topologyReads, 'stable displays do not poll every 1.5 seconds');
+    await Promise.all([manager.refreshRuntime(), manager.refreshRuntime(true), manager.refreshRuntime()]);
+    assert(topologyReads === reads + 2, 'events during a read produce one follow-up');
+    const [lease] = await call(ROOT, BUS, 'GetConfiguration');
+    assert(manager.expirySource, 'first resource arms an independent timer');
+    await release(lease);
+    await wait(() => !manager.expirySource, 'last release disarms expiry');
+    print('PASS: same-owner readiness, idle displays, coalesced refresh and independent leases');
     const [, , caps] = await call(ROOT, BUS, 'GetCapabilities');
     assert(caps.includes('wallpaper.displays.v1') && !caps.includes('wallpaper.panel.v1'), 'granular capabilities only');
     assert(caps.includes('wallpaper.display-previews.v1'), 'display preview capability advertised');
