@@ -209,7 +209,10 @@ export class Compositor {
                 command.unshift(this._nice, '-n', '10');
             proc = Gio.Subprocess.new(
                 command,
-                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
+                // Without INHERIT_FDS, GLib copies the whole Shell process to
+                // start a helper, which stops the desktop for about 40 ms.
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE |
+                    Gio.SubprocessFlags.INHERIT_FDS
             );
         } catch (error) {
             this._queued = null;
