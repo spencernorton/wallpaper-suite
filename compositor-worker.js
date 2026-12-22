@@ -226,11 +226,8 @@ if (job.cachePath) {
     }
 }
 
-// Decode each assigned path once before allocating or drawing the destination. A
-// single missing/corrupt source fails the whole render and leaves outPath — the
-// last known-good composite — untouched.
+// Group the monitors by wallpaper, so that each file is decoded only once.
 const sources = new Map();
-const decoded = [];
 for (const monitor of monitors) {
     const path = assignments?.[monitor.connector];
     if (!path)
@@ -240,21 +237,11 @@ for (const monitor of monitors) {
         const stamp = sourceStamp(path);
         if (stamp === null)
             finish(false, 'source-unavailable', `Wallpaper for ${monitor.connector} is unavailable`, {}, 3);
-
-        try {
-            const source = GdkPixbuf.Pixbuf.new_from_file(path);
-            if (source.get_width() <= 0 || source.get_height() <= 0)
-                throw new Error('decoded image has non-positive dimensions');
-            entry = {source, stamp, connector: monitor.connector};
-            sources.set(path, entry);
-        } catch (error) {
-            finish(false, 'source-decode-failed',
-                `Wallpaper for ${monitor.connector} cannot be decoded: ${error}`, {}, 3);
-        }
+        entry = {stamp, connector: monitor.connector, uses: []};
+        sources.set(path, entry);
     }
-    decoded.push({
+    entry.uses.push({
         monitor,
-        source: entry.source,
         mode: VALID_MODES.has(modes?.[monitor.connector])
             ? modes[monitor.connector]
             : 'zoom',
@@ -271,20 +258,33 @@ try {
         bounds.height
     );
     destination.fill(0x000000ff);
-    for (const item of decoded) {
-        const translated = translateMonitor(item.monitor, bounds);
-        drawIntoRect(
-            destination,
-            item.source,
-            translated.drawX,
-            translated.drawY,
-            item.monitor.width,
-            item.monitor.height,
-            item.mode
-        );
-    }
 } catch (error) {
     finish(false, 'draw-failed', `Failed to draw complete composite: ${error}`);
+}
+
+// Decode, draw and free one wallpaper at a time: a photo can take 100 MB. A single
+// missing/corrupt source fails the whole render and leaves outPath — the last
+// known-good composite — untouched.
+for (const [path, {connector, uses}] of sources) {
+    let source;
+    try {
+        source = GdkPixbuf.Pixbuf.new_from_file(path);
+        if (source.get_width() <= 0 || source.get_height() <= 0)
+            throw new Error('decoded image has non-positive dimensions');
+    } catch (error) {
+        finish(false, 'source-decode-failed',
+            `Wallpaper for ${connector} cannot be decoded: ${error}`, {}, 3);
+    }
+    try {
+        for (const {monitor, mode} of uses) {
+            const {drawX, drawY} = translateMonitor(monitor, bounds);
+            drawIntoRect(destination, source, drawX, drawY, monitor.width, monitor.height, mode);
+        }
+    } catch (error) {
+        finish(false, 'draw-failed', `Failed to draw complete composite: ${error}`);
+    }
+    source = null;
+    System.gc();
 }
 
 let panelLuminanceP95;
