@@ -82,11 +82,18 @@ export class RotationPreparation {
     take() {
         const entry = this._entry;
         const current = this._snapshot();
-        if (!entry?.path || !current || entry.context !== current.context) {
+        if (!entry?.renderedPath || !current || entry.context !== current.context) {
             this.invalidate();
             return null;
         }
         this._entry = null;
+        if (entry.idleTimer) {
+            GLib.Source.remove(entry.idleTimer);
+            entry.idleTimer = 0;
+        }
+        // The foreground validates this file and prepares the native texture
+        // before publication, even when the speculative warm-up never ran.
+        entry.path = entry.renderedPath;
         return entry;
     }
 
@@ -126,7 +133,11 @@ export class RotationPreparation {
         }
         entry.preparer = this._createImagePreparer();
         entry.preparer.prepare(entry.renderedPath, result => {
-            if (!result.ok || this._disposed || this._entry !== entry ||
+            // take() transfers file ownership to the foreground. A late optional
+            // warm-up callback cannot release a file that it no longer owns.
+            if (this._entry !== entry)
+                return;
+            if (!result.ok || this._disposed ||
                 this._snapshot()?.context !== entry.context) {
                 if (this._entry === entry)
                     this._entry = null;
