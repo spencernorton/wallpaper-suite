@@ -2,9 +2,10 @@
 
 All notable changes to Wallpaper Suite are documented here.
 
-## 2.4.0 — 2026-12-05
+## 2.4.0 — 2026-12-23
 
 - Build the native Settings service and the GNOME Shell extension together. Both use the current library, worker, and cache-cleanup code.
+- Decode one wallpaper at a time to reduce memory use and start helpers with less overhead.
 - Reuse a finished rotation image when input delays texture warm-up. The normal foreground handoff still checks and loads the image before publication.
 
 ## 2.3.0 — 2026-12-03

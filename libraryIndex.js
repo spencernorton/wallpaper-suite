@@ -297,7 +297,10 @@ export class LibraryIndexer {
         try {
             request.process = Gio.Subprocess.new(
                 [this._gjs, '-m', this._workerPath, JSON.stringify(job)],
-                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
+                // Without INHERIT_FDS, GLib copies the whole Shell process to
+                // start a helper, which stops the desktop for about 40 ms.
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE |
+                    Gio.SubprocessFlags.INHERIT_FDS
             );
         } catch (error) {
             this._finishLater(request, _baseResult({
