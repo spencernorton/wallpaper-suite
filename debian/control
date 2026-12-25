@@ -20,6 +20,7 @@ Package: wallpaper-suite
 Architecture: all
 Depends: ${misc:Depends},
          gnome-shell (>= 46~),
+         gnome-shell (<< 51~),
          gjs
 Description: per-monitor wallpapers and scheduled rotation for GNOME Shell
  Wallpaper Suite gives each monitor its own wallpaper on GNOME Shell, with
