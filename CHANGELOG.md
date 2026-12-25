@@ -2,6 +2,10 @@
 
 All notable changes to Wallpaper Suite are documented here.
 
+## Unreleased
+
+- The package requires a GNOME Shell version that the extension supports, 46 to 50. An upgrade to a later one no longer leaves an extension that cannot load.
+
 ## 2.4.0 — 2026-12-23
 
 - Build the native Settings service and the GNOME Shell extension together. Both use the current library, worker, and cache-cleanup code.
